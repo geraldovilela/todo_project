@@ -1,0 +1,97 @@
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    container_name: todo_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: todo_api_dev
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    networks:
+      - todo_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Elixir/Phoenix Backend
+  backend:
+    build:
+      context: ./todo_api
+      dockerfile: Dockerfile
+    container_name: todo_api
+    environment:
+      MIX_ENV: dev
+      DATABASE_URL: postgresql://postgres:postgres@db/todo_api_dev
+      SECRET_KEY_BASE: "your-secret-key-base-here-generate-with-mix-phx-gen-secret"
+      PHX_HOST: localhost
+      PORT: 4000
+    volumes:
+      - ./todo_api:/app
+      - deps:/app/deps
+      - build:/app/_build
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - todo_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    command: >
+      sh -c "
+        mix deps.get &&
+        mix ecto.create &&
+        mix ecto.migrate &&
+        mix run priv/repo/seeds.exs &&
+        mix phx.server
+      "
+
+  # React Frontend
+  frontend:
+    build:
+      context: ./todo_app
+      dockerfile: Dockerfile
+    container_name: todo_app
+    environment:
+      VITE_API_URL: http://localhost:4000/api
+    volumes:
+      - ./todo_app:/app
+      - node_modules:/app/node_modules
+    ports:
+      - "5173:5173"
+    networks:
+      - todo_network
+    depends_on:
+      - backend
+
+  # Adminer (Database Management)
+  adminer:
+    image: adminer:latest
+    container_name: todo_adminer
+    ports:
+      - "8080:8080"
+    networks:
+      - todo_network
+    depends_on:
+      - db
+
+volumes:
+  postgres_data:
+  deps:
+  build:
+  node_modules:
+
+networks:
+  todo_network:
+    driver: bridge
